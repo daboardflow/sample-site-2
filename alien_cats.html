@@ -88,22 +88,33 @@
   const SW = 74, SH = SW * 133 / 200;           // UFO size on the map
   const LIFT = 34;                              // how high the UFO hovers above its shadow
   const CAT_H = 24;
-  const CAP_R = 14, CAP_TIME = 1.0;             // hover within this distance for this long to capture
-  const SPEED = 125;                            // UFO max speed (map units / second)
-  const MAX_HITS = 5, INV_TIME = 0.6, PUNCH_CD = 0.4, SLAM = 0.14;
+  const CAP_R = 18, CAP_TIME = 0.8;             // hover within this distance for this long to capture
+  const SPEED = 150;                            // UFO max speed (map units / second)
+  const MAX_HITS = 8, INV_TIME = 0.9, PUNCH_CD = 0.4, SLAM = 0.14;
   const SEND_HZ = 30;
   const PANIC_R = 40, PANIC_R_SLEEP = 26, FLEE_V = 82, FLEE_T = .8, REST_T = 1.6, HOME_R = 90;
   const PK_LIFE = 12, PK_BUFF = 6;
 
   // Cat spots: feet position on the map, look (sprite set), mirrored?
   const CATS = [
-    { x: 42,  y: 96,  look: "idle",   f: 0 },
-    { x: 232, y: 96,  look: "sleep1", f: 1 },
-    { x: 258, y: 214, look: "box",    f: 0 },
-    { x: 42,  y: 347, look: "sleep2", f: 0 },
-    { x: 232, y: 333, look: "idle",   f: 1 },
+    { x: 62,  y: 112, look: "idle",   f: 0 },
+    { x: 252, y: 112, look: "sleep1", f: 1 },
+    { x: 258, y: 242, look: "box",    f: 0 },
+    { x: 62,  y: 362, look: "sleep2", f: 0 },
+    { x: 252, y: 350, look: "idle",   f: 1 },
     { x: 28,  y: 532, look: "sleep3", f: 0 },
   ];
+  // streetlight / hoop poles: cats can't rest on them (keep-out radius)
+  const POLES = [[42,88],[88,52],[185,52],[232,88],[318,88],[232,150],[318,150],
+    [88,188],[185,188],[258,196],[88,282],[185,282],[42,340],[232,333],[318,333],
+    [42,402],[232,402],[88,462],[185,462],[88,565],[185,565]];
+  function offPoles(c) {
+    for (const [px, py] of POLES) {
+      const dx = c.x - px, dy = c.y - py, d = Math.hypot(dx, dy);
+      if (d < 16) { const a = d > .1 ? Math.atan2(dy, dx) : 0; c.x = px + Math.cos(a) * 16; c.y = py + Math.sin(a) * 16; }
+    }
+    c.x = clamp(c.x, 14, MW - 14); c.y = clamp(c.y, 70, MH - 6);
+  }
   // sprite sheets: fw/fh = frame size, n = frames, fps, bot = row of the feet inside the frame, sh = shadow half-width
   const AN = {
     idle:   { s: "idle",   fw: 32, fh: 32, n: 10, fps: 6,  bot: 32, sh: 8 },
@@ -326,9 +337,9 @@
         c.vx += hx / hd * 320 * dt; c.vy += hy / hd * 320 * dt;
         const sp = Math.hypot(c.vx, c.vy) || 1; c.vx = c.vx / sp * FLEE_V; c.vy = c.vy / sp * FLEE_V;
       }
-      c.x = clamp(c.x, 14, MW - 14); c.y = clamp(c.y, 70, MH - 6);
+      offPoles(c);
       c.d = c.vx < 0 ? 1 : 0;
-      if (c.mt <= 0) { c.m = 2; c.mt = REST_T; }   // out of breath: easy to catch
+      if (c.mt <= 0) { offPoles(c); c.m = 2; c.mt = REST_T; }   // out of breath: easy to catch
       return;
     }
     if (c.m === 2) { c.mt -= dt; if (c.mt <= 0) c.m = 3; return; }
@@ -344,7 +355,9 @@
     const b = G.b;
     G.inv = Math.max(0, G.inv - dt); b.sp = Math.max(0, b.sp - dt); b.bm = Math.max(0, b.bm - dt);
     if (touching) {
-      const dx = tX - G.x, dy = tY - G.y, d = Math.hypot(dx, dy), m = SPEED * (b.sp > 0 ? 1.5 : 1) * dt;
+      const dx = tX - G.x, dy = tY - G.y, d = Math.hypot(dx, dy);
+      const boost = d > 120 ? 1.35 : d > 60 ? 1.15 : 1;   // snappier start on long moves, precise near target
+      const m = SPEED * boost * (b.sp > 0 ? 1.5 : 1) * dt;
       if (d > 0.5) { G.x += dx / d * Math.min(m, d); G.y += dy / d * Math.min(m, d); }
     }
     G.x = clamp(G.x, 22, MW - 22); G.y = clamp(G.y, LIFT + 24, MH - 8);
@@ -415,7 +428,7 @@
   function shipHitTest(x, y) {
     if (G.hits >= MAX_HITS) return false;
     const cx = dX, cy = dY - LIFT;
-    return ((x - cx) / (SW / 2 + 6)) ** 2 + ((y - cy) / (SH / 2 + 6)) ** 2 <= 1;
+    return ((x - cx) / (SW / 2 + 4)) ** 2 + ((y - cy) / (SH / 2 + 4)) ** 2 <= 1;
   }
   function remotePunch(m) {
     fists.push({ x: m.x, y: m.y, t: SLAM, hit: !!m.hit, local: false });
@@ -433,7 +446,7 @@
   function addP(p) { if (particles.length < 500) particles.push(p); }
   function puff(x, y, kind) {
     if (kind === "dust") addP({ x, y, vx: rnd(-40, 40), vy: rnd(-30, 10), g: 0, life: 0, max: rnd(.3, .5), size: rnd(2, 4), grow: 6, col: "#d9d2c3", kind });
-    if (kind === "smoke") addP({ x, y, vx: rnd(-6, 6), vy: rnd(-22, -12), g: 0, life: 0, max: rnd(.9, 1.5), size: rnd(3, 5), grow: 7, col: G.hits >= 4 ? "#2e2a33" : "#5e5a66", kind });
+    if (kind === "smoke") addP({ x, y, vx: rnd(-6, 6), vy: rnd(-22, -12), g: 0, life: 0, max: rnd(.9, 1.5), size: rnd(3, 5), grow: 7, col: G.hits >= 7 ? "#2e2a33" : "#5e5a66", kind });
     if (kind === "spark") addP({ x, y, vx: rnd(-70, 70), vy: rnd(-80, 10), g: 220, life: 0, max: rnd(.25, .5), size: rnd(1, 2), grow: 0, col: Math.random() < .5 ? "#ffe066" : "#fff7c2", kind });
     if (kind === "fire") addP({ x, y, vx: rnd(-8, 8), vy: rnd(-34, -18), g: 0, life: 0, max: rnd(.35, .6), size: rnd(3, 5), grow: -5, col: "fire", kind });
     if (kind === "debris") addP({ x, y, vx: rnd(-90, 90), vy: rnd(-110, -20), g: 240, life: 0, max: rnd(.6, 1.1), size: rnd(2, 4), grow: 0, col: Math.random() < .5 ? "#8e98ad" : "#4b5267", kind });
@@ -552,10 +565,10 @@
     // ongoing damage on the UFO, getting worse with each hit
     if (G.hits > 0 && G.hits < MAX_HITS) {
       const h = G.hits;
-      if (h >= 1 && Math.random() < dt * 2.5) puff(...shipPt(DMG_SPOTS[0]), "smoke");
-      if (h >= 2 && Math.random() < dt * 8) puff(...shipPt(DMG_SPOTS[1 + Math.floor(Math.random() * 2)]), "smoke");
-      if (h >= 3 && Math.random() < dt * 1.6) { const pt = shipPt(DMG_SPOTS[Math.floor(Math.random() * 4)]); for (let i = 0; i < 7; i++) puff(...pt, "spark"); }
-      if (h >= 4) { for (let i = 0; i < 2; i++) if (Math.random() < dt * 14) puff(...shipPt(DMG_SPOTS[i * 3]), "fire"); if (Math.random() < dt * 10) puff(...shipPt(DMG_SPOTS[4]), "smoke"); }
+      if (h >= 2 && Math.random() < dt * 2.5) puff(...shipPt(DMG_SPOTS[0]), "smoke");
+      if (h >= 4 && Math.random() < dt * 8) puff(...shipPt(DMG_SPOTS[1 + Math.floor(Math.random() * 2)]), "smoke");
+      if (h >= 6 && Math.random() < dt * 1.6) { const pt = shipPt(DMG_SPOTS[Math.floor(Math.random() * 4)]); for (let i = 0; i < 7; i++) puff(...pt, "spark"); }
+      if (h >= 7) { for (let i = 0; i < 2; i++) if (Math.random() < dt * 14) puff(...shipPt(DMG_SPOTS[i * 3]), "fire"); if (Math.random() < dt * 10) puff(...shipPt(DMG_SPOTS[4]), "smoke"); }
     }
 
     // capture beam hum + new captures
@@ -716,11 +729,11 @@
     [[[-.42, .1], [-.35, .05], [-.37, .16]], [[.04, .2], [.12, .28], [.06, .35]]],
     [[[.35, .04], [.41, .11], [.36, .19]], [[-.15, -.3], [-.1, -.2], [-.16, -.14]]],
   ];
-  const SCORCH = [[-.18, .16, 1], [.24, .12, 2], [0, .26, 3], [-.33, .12, 4]];
+  const SCORCH = [[-.18, .16, 2], [.24, .12, 4], [0, .26, 6], [-.33, .12, 7]];
 
   function drawShip() {
     const h = G.hits, bob = Math.sin(T * 3) * 1.5;
-    const wob = h >= 4 ? Math.sin(T * 9) * .1 : h >= 3 ? Math.sin(T * 5) * .05 : Math.sin(T * 1.7) * .02;
+    const wob = h >= 7 ? Math.sin(T * 9) * .1 : h >= 5 ? Math.sin(T * 5) * .05 : Math.sin(T * 1.7) * .02;
     // shadow on the ground
     ctx.fillStyle = "rgba(0,0,0,.32)";
     ctx.beginPath(); ctx.ellipse(dX, dY, 22 - bob, 6, 0, 0, Math.PI * 2); ctx.fill();
@@ -745,8 +758,8 @@
       ctx.beginPath(); line.forEach(([x, y], k) => k ? ctx.lineTo(x * SW + .8, y * SH + .6) : ctx.moveTo(x * SW + .8, y * SH + .6)); ctx.stroke();
     }
     // critical: red alarm flicker
-    if (h >= 4 && ufoRed && Math.sin(T * 14) > .2) { ctx.globalAlpha = .22; ctx.drawImage(ufoRed, -SW / 2, -SH / 2, SW, SH); ctx.globalAlpha = 1; }
-    if (h >= 3 && Math.random() < .06) {           // a hull light shorts out
+    if (h >= 7 && ufoRed && Math.sin(T * 14) > .2) { ctx.globalAlpha = .22; ctx.drawImage(ufoRed, -SW / 2, -SH / 2, SW, SH); ctx.globalAlpha = 1; }
+    if (h >= 5 && Math.random() < .06) {           // a hull light shorts out
       ctx.fillStyle = "#ffffff"; ctx.fillRect(rnd(-.3, .3) * SW, rnd(.0, .2) * SH, 2, 2);
     }
     // hit flash
@@ -837,7 +850,7 @@
       if (i < left && left <= 1 && Math.sin(T * 12) > 0) ctx.fillStyle = "#7f1d1d";
       ctx.fillRect(x, cy - segH / 2, segW, segH);
     }
-    ctx.fillStyle = "#c9d2f0"; ctx.fillText(`${left * 20}%`, sx0 + MAX_HITS * (segW + 3 * k) + 4 * k, cy);
+    ctx.fillStyle = "#c9d2f0"; ctx.fillText(`${Math.round(left / MAX_HITS * 100)}%`, sx0 + MAX_HITS * (segW + 3 * k) + 4 * k, cy);
     // cats left
     const icon = SPR.idle;
     if (icon.width) {
